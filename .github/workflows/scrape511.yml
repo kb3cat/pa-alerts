@@ -1,3 +1,4 @@
+
 name: scrape
 
 on:
@@ -10,21 +11,21 @@ permissions:
 
 concurrency:
   group: scrape511
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   scrape:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
-    
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+    timeout-minutes: 8
 
-      - uses: actions/setup-node@v4
+    steps:
+      - uses: actions/checkout@v5
         with:
-          node-version: "20"
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
 
       - name: Cache npm
         uses: actions/cache@v4
@@ -34,25 +35,27 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-npm-
 
-      - name: Cache Playwright browsers
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-chromium
-
       - name: Sync to latest main
         run: |
           git fetch origin main
           git checkout main
           git reset --hard origin/main
 
-      - name: Install Playwright (Chromium)
-        run: |
-          npm i playwright
-          npx playwright install --with-deps chromium
+      - name: Install Playwright
+        run: npm i playwright
 
-      - name: Brief delay before scrape
-        run: sleep 20
+      - name: Get Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-chromium-${{ steps.playwright.outputs.version }}
+
+      - name: Install Chromium
+        run: npx playwright install chromium
 
       - name: Run 511PA major roadway scraper
         run: node ./scripts/scrape_511.mjs
