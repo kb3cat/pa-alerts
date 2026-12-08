@@ -47,6 +47,12 @@ jobs:
           key: ${{ runner.os }}-playwright-chromium-${{ steps.playwright.outputs.version }}
       - name: Install Chromium
         run: npx playwright install chromium
+      - name: Test 511PA major roadway scraper
+        if: github.event_name == 'workflow_dispatch'
+        run: | 
+          curl -sS -L --max-time 20 -D - -o /dev/null \
+            -w '\nHTTP status: %{http_code}\n' \
+            https://www.511pa.com/list/roadcondition || true
       - name: Run 511PA major roadway scraper
         run: node ./scripts/scrape_511.mjs
       - name: Commit & push data
