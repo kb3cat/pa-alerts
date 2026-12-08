@@ -6,7 +6,9 @@ async function scrapeSimpleTable(browser, url, tableSelector = "table") {
   const page = await browser.newPage();
 
   try {
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
+    const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
+    console.log(`HTTP ${response?.status()} ${url}`);
+    if (!response?.ok()) throw new Error(`HTTP ${response?.status()}`);
 
     for (const sel of [
       'button:has-text("Done")',
@@ -18,13 +20,22 @@ async function scrapeSimpleTable(browser, url, tableSelector = "table") {
       } catch {}
     }
 
-    await page.waitForSelector(`${tableSelector} tbody tr`, { timeout: 20000 });
+    await page.waitForFunction(selector => {
+      const table = document.querySelector(selector);
+      if (!table || !table.querySelector('thead th')) return false;
+      const rows = [...table.querySelectorAll('tbody tr')];
+      return rows.some(row => {
+        const cells = [...row.querySelectorAll('td')];
+        return cells.length > 1 && cells.some(c => c.innerText.trim()) ||
+          cells.length === 1 && /^(no data available in table|no matching records found|no records to display)$/i.test(cells[0].innerText.trim());
+      });
+    }, tableSelector, { timeout: 30000 });
 
     const headers = await page.$$eval(`${tableSelector} thead th`, ths =>
       ths.map(th => th.innerText.trim())
     );
 
-    const rows = await page.$$eval(`${tableSelector} tbody tr`, trs =>
+    let rows = await page.$$eval(`${tableSelector} tbody tr`, trs =>
       trs.map(tr => {
         const tds = Array.from(tr.querySelectorAll("td"));
 
@@ -61,7 +72,14 @@ async function scrapeSimpleTable(browser, url, tableSelector = "table") {
       })
     );
 
+    if (!headers.length) throw new Error("Missing table headers");
+    if (url.includes('/events/traffic') && !['Type','Description','Roadway','County'].every(h => headers.some(x => x.toLowerCase() === h.toLowerCase()))) throw new Error("Unexpected traffic table headers");
+    if (rows.length === 1 && rows[0].cells.length === 1 && /^(no data available in table|no matching records found|no records to display)$/i.test(rows[0].cells[0])) rows = [];
+    else if (!rows.length || rows.some(r => r.cells.length < 2)) throw new Error("Incomplete table rows");
     return { url, fetched_at: new Date().toISOString(), headers, rows };
+  } catch (error) {
+    console.warn(`Failed ${url}: ${error.message}; title=${await page.title().catch(() => "unknown")}`);
+    throw error;
   } finally {
     await page.close();
   }
@@ -862,19 +880,34 @@ async function main() {
 
   const browser = await chromium.launch();
   const resultsByName = {};
-
+  const status = {};
+  const read = file => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return {}; } };
+  const previous = read("data/last_run.json");
   try {
-    for (const o of outputs) {
-      console.log(`Scraping ${o.name}...`);
-      const data = await scrapeSimpleTable(browser, o.url, "table");
-      resultsByName[o.name] = data;
-      fs.writeFileSync(`data/${o.name}.json`, JSON.stringify(data, null, 2));
-      console.log(`Wrote data/${o.name}.json (${data.rows.length} rows)`);
-    }
+    // Independent attempts; parallel pages keep the retry budget bounded.
+    await Promise.all(outputs.map(async o => {
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          console.log(`Scraping ${o.name}, attempt ${attempt}/2`);
+          const data = await scrapeSimpleTable(browser, o.url, "table");
+          resultsByName[o.name] = data;
+          status[o.name] = { ok: true, fetched_at: data.fetched_at, attempts: attempt };
+          break;
+        } catch (err) {
+          status[o.name] = { ok: false, fetched_at: read(`data/${o.name}.json`).fetched_at || null, attempts: attempt, error: err.message };
+          console.warn(`${o.name}: ${err.message}`);
+          if (attempt === 1) await new Promise(resolve => setTimeout(resolve, 2000));
+        }
+      }
+    }));
   } finally {
     await browser.close();
   }
-
+  if (!Object.keys(resultsByName).length) throw new Error("All 511PA sources failed; existing data retained");
+  for (const o of outputs) {
+    if (resultsByName[o.name]) fs.writeFileSync(`data/${o.name}.json`, JSON.stringify(resultsByName[o.name], null, 2));
+  }
+  if (resultsByName.travel_delays) {
   const major = buildMajorRouteClosures(resultsByName.travel_delays);
 
   // Keep the production file clean: accepted Core Network events only.
@@ -916,6 +949,18 @@ async function main() {
   const lane = buildLaneRestrictionsFromTraffic(resultsByName.travel_delays);
   fs.writeFileSync(`data/lane_restrictions.json`, JSON.stringify(lane, null, 2));
   console.log(`Wrote data/lane_restrictions.json (${lane.count} items)`);
+  }
+  // Existing board uses ran_at. Advance it only when both board feeds succeed.
+  const boardFresh = status.travel_delays.ok && status.restrictions.ok;
+  const now = new Date().toISOString();
+  fs.writeFileSync("data/last_run.json", JSON.stringify({
+    ran_at: boardFresh ? now : (previous.ran_at || null),
+    attempted_at: now,
+    partial: Object.values(status).some(x => !x.ok),
+    sources: status
+  }, null, 2));
+  if (Object.values(status).some(x => !x.ok)) console.warn("Partial scrape: failed sources retained their previous data");
+
 }
 
 main().catch(err => {
