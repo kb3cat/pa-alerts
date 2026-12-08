@@ -1,4 +1,3 @@
-
 name: scrape
 
 on:
@@ -17,16 +16,13 @@ jobs:
   scrape:
     runs-on: ubuntu-latest
     timeout-minutes: 8
-
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 1
-
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
-
       - name: Cache npm
         uses: actions/cache@v4
         with:
@@ -34,47 +30,32 @@ jobs:
           key: ${{ runner.os }}-npm-${{ hashFiles('**/package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-npm-
-
       - name: Sync to latest main
         run: |
           git fetch origin main
           git checkout main
           git reset --hard origin/main
-
       - name: Install Playwright
         run: npm i playwright
-
       - name: Get Playwright version
         id: playwright
         run: echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
-
       - name: Cache Playwright browsers
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-chromium-${{ steps.playwright.outputs.version }}
-
       - name: Install Chromium
         run: npx playwright install chromium
-
       - name: Run 511PA major roadway scraper
         run: node ./scripts/scrape_511.mjs
-
-      - name: Write last run timestamp
-        run: |
-          mkdir -p data
-          echo "{\"ran_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > data/last_run.json
-
       - name: Commit & push data
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-
           git add data/*.json 2>/dev/null || true
           git add debug/*.png 2>/dev/null || true
-
           git status --porcelain
-
           git diff --cached --quiet && echo "No changes to commit" && exit 0
           git commit -m "Update 511PA data"
           git push origin main
