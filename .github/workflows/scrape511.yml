@@ -16,13 +16,16 @@ jobs:
   scrape:
     runs-on: ubuntu-latest
     timeout-minutes: 8
+
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 1
+
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
+
       - name: Cache npm
         uses: actions/cache@v4
         with:
@@ -30,38 +33,57 @@ jobs:
           key: ${{ runner.os }}-npm-${{ hashFiles('**/package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-npm-
+
       - name: Sync to latest main
         run: |
           git fetch origin main
           git checkout main
           git reset --hard origin/main
+
       - name: Install Playwright
         run: npm i playwright
+
       - name: Get Playwright version
         id: playwright
         run: echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+
       - name: Cache Playwright browsers
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-chromium-${{ steps.playwright.outputs.version }}
+
       - name: Install Chromium
         run: npx playwright install chromium
-      - name: Test 511PA major roadway scraper
+
+      - name: Identify runner public IP
+        run: |
+          echo "UTC timestamp: $(date -u)"
+          echo "Runner public IP:"
+          curl -fsS --max-time 10 https://api.ipify.org || true
+          echo
+
+      - name: Test 511PA connectivity
         if: github.event_name == 'workflow_dispatch'
-        run: | 
+        run: |
           curl -sS -L --max-time 20 -D - -o /dev/null \
             -w '\nHTTP status: %{http_code}\n' \
-            https://www.511pa.com/list/roadcondition || true
+            https://www.511pa.com/list/roadcondition \
+            | grep -Ei '^(HTTP|server:|date:|content-length:|x-cache:|x-amz-cf-|via:)' || true
+
       - name: Run 511PA major roadway scraper
         run: node ./scripts/scrape_511.mjs
+
       - name: Commit & push data
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+
           git add data/*.json 2>/dev/null || true
           git add debug/*.png 2>/dev/null || true
+
           git status --porcelain
+
           git diff --cached --quiet && echo "No changes to commit" && exit 0
           git commit -m "Update 511PA data"
           git push origin main
