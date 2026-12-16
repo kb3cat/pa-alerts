@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 8
 
     env:
-      SCRAPER_MODE: ${{ vars.SCRAPER_MODE || 'playwright' }}
+      SCRAPER_MODE: ${{ github.ref == 'refs/heads/dev/json-scraper' && 'json' || vars.SCRAPER_MODE || 'playwright' }}
 
     steps:
       - uses: actions/checkout@v5
