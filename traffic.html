@@ -519,7 +519,11 @@ window.addEventListener("unhandledrejection", (e) => {
 
 function normalizeRows(rows) {
   return (rows || [])
-    .map(r => Array.isArray(r) ? r.join(" | ") : String(r || ""))
+    .map(r => {
+      if (Array.isArray(r)) return r.join(" | ");
+      if (Array.isArray(r?.cells)) return r.cells.filter(Boolean).join(" | ");
+      return String(r?.text || r || "");
+    })
     .map(s => s.trim())
     .filter(Boolean);
 }
