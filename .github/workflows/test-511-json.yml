@@ -50,12 +50,12 @@ jobs:
             {name:"turnpikeOnly"}
           ];
 
-          async function test(name, endpoint, columns, order) {
+          async function test(name, endpoint, columns, order, length) {
             const query = {
               columns,
               order,
               start:0,
-              length:500,
+              length,
               search:{value:""}
             };
 
@@ -93,52 +93,90 @@ jobs:
               throw new Error("Unexpected JSON structure");
             }
 
+            console.log("Requested records:", length);
             console.log("Total records:", data.recordsTotal);
             console.log("Filtered records:", data.recordsFiltered);
             console.log("Returned records:", data.data.length);
 
+            console.log(
+              "Complete dataset:",
+              data.data.length === data.recordsFiltered ? "YES" : "NO"
+            );
+
+            const categories = {};
+
             for (const item of data.data) {
-              console.log(
-                item.id,
-                item.roadwayName,
-                item.county,
-                item.description
-              );
+              const type = item.type || "Unknown";
+              categories[type] = (categories[type] || 0) + 1;
             }
+
+            console.log("\nEvent categories:");
+
+            for (const [type, count] of Object.entries(categories).sort()) {
+              console.log(type + ": " + count);
+            }
+
+            return data;
           }
 
           (async () => {
-            for (const type of [""]) {
-              "Closure - Major Route",
-              "Incident - Major Route"
-            ]) {
-              const columns = trafficColumns.map(c =>
-                c.name === "type"
-                  ? {...c, search:{value:type}}
-                  : {...c}
-              );
+            const traffic = await test(
+              "All Traffic Events",
+              "/List/GetData/traffic",
+              trafficColumns,
+              [{column:8,dir:"desc"}],
+              500
+            );
 
-              await test(
-                type,
-                "/List/GetData/traffic",
-                columns,
-                [{column:8,dir:"desc"}]
-              );
+            console.log("\n=== Major Route Events ===");
+
+            for (const item of traffic.data) {
+              if (/major route/i.test(item.type || "")) {
+                console.log(
+                  item.id,
+                  "|", item.type,
+                  "|", item.roadwayName,
+                  "|", item.county,
+                  "|", item.description,
+                  "| ETR:", item.endDate
+                );
+              }
             }
 
-            await test(
+            const restrictions = await test(
               "Weather Restrictions",
               "/List/GetData/AllRestrictionEventsList",
               restrictionColumns,
               [
                 {column:4,dir:"asc"},
                 {column:3,dir:"asc"}
-              ]
+              ],
+              100
             );
+
+            console.log("\n=== Weather Restriction Details ===");
+
+            for (const item of restrictions.data) {
+              console.log(JSON.stringify({
+                id: item.id,
+                type: item.type,
+                roadwayName: item.roadwayName,
+                county: item.county,
+                description: item.description,
+                restrictionDescription: item.restrictionDescription,
+                restrictionTier: item.restrictionTier,
+                startDate: item.startDate,
+                endDate: item.endDate,
+                lastUpdated: item.lastUpdated,
+                direction: item.direction,
+                turnpikeOnly: item.turnpikeOnly
+              }, null, 2));
+            }
 
             console.log("\nPeak RSS:",
               Math.round(process.resourceUsage().maxRSS/1024),
               "MB");
+
           })().catch(error => {
             console.error(error.message);
             process.exitCode = 1;
