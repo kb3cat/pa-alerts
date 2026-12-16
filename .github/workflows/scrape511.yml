@@ -2,7 +2,7 @@ name: scrape
 
 on:
   workflow_dispatch:
- 
+
 permissions:
   contents: write
 
@@ -15,6 +15,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
 
+    env:
+      SCRAPER_MODE: ${{ vars.SCRAPER_MODE || 'playwright' }}
+
     steps:
       - uses: actions/checkout@v5
         with:
@@ -24,7 +27,17 @@ jobs:
         with:
           node-version: "24"
 
+      - name: Validate scraper mode
+        run: |
+          echo "Scraper mode: $SCRAPER_MODE"
+
+          case "$SCRAPER_MODE" in
+            playwright|json) ;;
+            *) echo "Invalid SCRAPER_MODE"; exit 1 ;;
+          esac
+
       - name: Cache npm
+        if: env.SCRAPER_MODE == 'playwright'
         uses: actions/cache@v4
         with:
           path: ~/.npm
@@ -32,26 +45,24 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-npm-
 
-      - name: Sync to latest main
-        run: |
-          git fetch origin main
-          git checkout main
-          git reset --hard origin/main
-
       - name: Install Playwright
+        if: env.SCRAPER_MODE == 'playwright'
         run: npm i playwright
 
       - name: Get Playwright version
+        if: env.SCRAPER_MODE == 'playwright'
         id: playwright
         run: echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: Cache Playwright browsers
+        if: env.SCRAPER_MODE == 'playwright'
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-chromium-${{ steps.playwright.outputs.version }}
 
       - name: Install Chromium
+        if: env.SCRAPER_MODE == 'playwright'
         run: npx playwright install chromium
 
       - name: Identify runner public IP
@@ -61,18 +72,16 @@ jobs:
           curl -fsS --max-time 10 https://api.ipify.org || true
           echo
 
-      - name: Test 511PA connectivity
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          curl -sS -L --max-time 20 -D - -o /dev/null \
-            -w '\nHTTP status: %{http_code}\n' \
-            https://www.511pa.com/list/roadcondition \
-            | grep -Ei '^(HTTP|server:|date:|content-length:|x-cache:|x-amz-cf-|via:)' || true
-
-      - name: Run 511PA major roadway scraper
+      - name: Run Playwright scraper
+        if: env.SCRAPER_MODE == 'playwright'
         run: node ./scripts/scrape_511.mjs
 
+      - name: Run JSON scraper
+        if: env.SCRAPER_MODE == 'json'
+        run: node ./scripts/scrape_511_json.mjs --publish
+
       - name: Commit & push data
+        if: github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
