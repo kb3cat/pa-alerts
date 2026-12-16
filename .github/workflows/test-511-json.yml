@@ -1,0 +1,146 @@
+name: Test 511PA JSON
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Identify runner IP
+        run: |
+          curl -fsS --max-time 10 https://api.ipify.org || true
+          echo
+
+      - name: Test direct JSON retrieval
+        run: |
+          node <<'EOF'
+          const base = "https://www.511pa.com";
+
+          const trafficColumns = [
+            {data:null,name:""},
+            {name:"type"},
+            {name:"roadwayName"},
+            {name:"state"},
+            {name:"county"},
+            {name:"description"},
+            {name:"startDate"},
+            {name:"endDate"},
+            {name:"lastUpdated"},
+            {data:9,name:""},
+            {name:"turnpikeOnly"}
+          ];
+
+          const restrictionColumns = [
+            {data:null,name:""},
+            {name:"restrictionTier"},
+            {name:"restrictionDescription"},
+            {name:"roadwayName"},
+            {name:"startDate"},
+            {data:5,name:""},
+            {name:"turnpikeOnly"}
+          ];
+
+          async function test(name, endpoint, columns, order) {
+            const query = {
+              columns,
+              order,
+              start:0,
+              length:25,
+              search:{value:""}
+            };
+
+            const url = new URL(endpoint, base);
+            url.searchParams.set("query", JSON.stringify(query));
+            url.searchParams.set("lang", "en-US");
+
+            console.log("\n=== " + name + " ===");
+            const start = Date.now();
+
+            const response = await fetch(url, {
+              headers: {"Accept":"application/json"},
+              signal: AbortSignal.timeout(15000)
+            });
+
+            console.log("HTTP:", response.status);
+            console.log("Content-Type:",
+              response.headers.get("content-type"));
+            console.log("CloudFront:",
+              response.headers.get("x-cache"));
+            console.log("CloudFront POP:",
+              response.headers.get("x-amz-cf-pop"));
+            console.log("Response time:",
+              Date.now()-start, "ms");
+
+            if (!response.ok) {
+              throw new Error(
+                "HTTP " + response.status + " - stopping test"
+              );
+            }
+
+            const data = await response.json();
+
+            if (!Array.isArray(data.data)) {
+              throw new Error("Unexpected JSON structure");
+            }
+
+            console.log("Total records:", data.recordsTotal);
+            console.log("Filtered records:", data.recordsFiltered);
+            console.log("Returned records:", data.data.length);
+
+            for (const item of data.data) {
+              console.log(
+                item.id,
+                item.roadwayName,
+                item.county,
+                item.description
+              );
+            }
+          }
+
+          (async () => {
+            for (const type of [
+              "Closure - Major Route",
+              "Incident - Major Route"
+            ]) {
+              const columns = trafficColumns.map(c =>
+                c.name === "type"
+                  ? {...c, search:{value:type}}
+                  : {...c}
+              );
+
+              await test(
+                type,
+                "/List/GetData/traffic",
+                columns,
+                [{column:8,dir:"desc"}]
+              );
+            }
+
+            await test(
+              "Weather Restrictions",
+              "/List/GetData/AllRestrictionEventsList",
+              restrictionColumns,
+              [
+                {column:4,dir:"asc"},
+                {column:3,dir:"asc"}
+              ]
+            );
+
+            console.log("\nPeak RSS:",
+              Math.round(process.resourceUsage().maxRSS/1024),
+              "MB");
+          })().catch(error => {
+            console.error(error.message);
+            process.exitCode = 1;
+          });
+          EOF
