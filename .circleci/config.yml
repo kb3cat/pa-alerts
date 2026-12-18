@@ -1,0 +1,23 @@
+version: 2.1
+
+jobs:
+  test-runner:
+    docker:
+      - image: cimg/node:24.0
+    resource_class: small
+    steps:
+      - checkout
+      - run:
+          name: Verify execution environment
+          command: |
+            node --version
+            echo "Runner public IP:"
+            curl -fsS https://api.ipify.org
+            echo
+            node --check scripts/scrape_511_json.mjs
+            echo "Runner test passed."
+
+workflows:
+  test:
+    jobs:
+      - test-runner
