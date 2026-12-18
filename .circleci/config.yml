@@ -15,7 +15,26 @@ jobs:
             curl -fsS https://api.ipify.org
             echo
             node --check scripts/scrape_511_json.mjs
-            echo "Runner test passed."
+      - run:
+          name: Verify saved dataset
+          command: |
+            node --input-type=module <<'JS'
+            import fs from "node:fs";
+            import assert from "node:assert/strict";
+
+            const traffic = JSON.parse(fs.readFileSync("travel_delays.json"));
+            const weather = JSON.parse(fs.readFileSync("restrictions.json"));
+            const history = JSON.parse(fs.readFileSync("rejected_major_route_history.json"));
+
+            assert.equal(traffic.rows.length, 305);
+            assert.equal(weather.rows.length, 1);
+            assert.equal(history.items.length, 185);
+
+            console.log("Traffic records:", traffic.rows.length);
+            console.log("Weather records:", weather.rows.length);
+            console.log("Historical records:", history.items.length);
+            console.log("Saved dataset verified.");
+            JS
 
 workflows:
   test:
