@@ -7,35 +7,100 @@ jobs:
     resource_class: small
     steps:
       - checkout
-
       - run:
-          name: Test GitHub write access
+          name: Test full scraper processing
           command: |
-            set +x
+            node --input-type=module -e '
+              import fs from "node:fs";
+              import assert from "node:assert/strict";
 
-            if [ "$CIRCLE_BRANCH" != "circleci-project-setup" ]; then
-              echo "Incorrect branch. Stopping."
-              exit 1
-            fi
+              const source = fs.readFileSync(
+                "scripts/scrape_511_json.mjs", "utf8"
+              );
 
-            git config user.name "CircleCI"
-            git config user.email "circleci@users.noreply.github.com"
+              const mainMarker = "/* ---------- PREVIEW OUTPUT GENERATION ---------- */";
 
-            printf 'CircleCI write test: %s\n' "$(date -u)" > circleci-write-test.txt
+              assert.ok(source.includes(mainMarker));
 
-            git add circleci-write-test.txt
-            git commit -m "CircleCI write access test"
+              const code = source.split(mainMarker)[0];
 
-            git -c credential.helper= \
-                -c 'credential.helper=!f() { echo username=x-access-token; echo password=$GITHUB_TOKEN; }; f' \
-                push https://github.com/kb3cat/pa-alerts.git HEAD:circleci-project-setup
+              fs.mkdirSync("data", { recursive: true });
 
-            echo "PASS: GitHub write test"
+              fs.copyFileSync(
+                "rejected_major_route_history.json",
+                "data/rejected_major_route_history.json"
+              );
+
+              const test = `
+                const started = Date.now();
+
+                const traffic = JSON.parse(
+                  fs.readFileSync("travel_delays.json", "utf8")
+                );
+
+                const weather = JSON.parse(
+                  fs.readFileSync("restrictions.json", "utf8")
+                );
+
+                const history = JSON.parse(
+                  fs.readFileSync(
+                    "rejected_major_route_history.json", "utf8"
+                  )
+                );
+
+                const major = buildMajorRouteClosures(traffic);
+                const lane = buildLaneRestrictionsFromTraffic(traffic);
+
+                const merged = mergeRejectedHistory(
+                  major.rejected,
+                  major.fetched_at,
+                  major.source_url
+                );
+
+                const keys = new Set(
+                  merged.items.map(
+                    i => i.history_key || rejectionHistoryKey(i)
+                  )
+                );
+
+                const missing = history.items.filter(
+                  i => !keys.has(
+                    i.history_key || rejectionHistoryKey(i)
+                  )
+                ).length;
+
+                console.log("Traffic records:", traffic.rows.length);
+                console.log("Weather records:", weather.rows.length);
+                console.log("Accepted closures:", major.count);
+                console.log("Rejected closures:", major.rejected_count);
+                console.log("Lane restrictions:", lane.count);
+                console.log("Previous history:", history.items.length);
+                console.log("Merged history:", merged.items.length);
+                console.log("Missing history keys:", missing);
+                console.log("Processing time:", Date.now() - started, "ms");
+
+                if (
+                  traffic.rows.length !== 305 ||
+                  weather.rows.length !== 1 ||
+                  major.count !== 0 ||
+                  major.rejected_count !== 1 ||
+                  lane.count !== 2 ||
+                  merged.items.length !== 185 ||
+                  missing !== 0
+                ) {
+                  throw new Error("Processing validation failed");
+                }
+
+                console.log("PASS: Full processing test");
+              `;
+
+              await import(
+                "data:text/javascript;base64," +
+                Buffer.from(code + "\n" + test).toString("base64")
+              );
+            '
 
 workflows:
   test:
     jobs:
-      - test-runner:
-          filters:
-            branches:
-              only: circleci-project-setup
+      - test-runner
