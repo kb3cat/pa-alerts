@@ -8,32 +8,97 @@ jobs:
     steps:
       - checkout
       - run:
-          name: Verify execution environment
-          command: |
-            node --version
-            echo "Runner public IP:"
-            curl -fsS https://api.ipify.org
-            echo
-            node --check scripts/scrape_511_json.mjs
-      - run:
-          name: Verify saved dataset
+          name: Test full scraper processing
           command: |
             node --input-type=module -e '
               import fs from "node:fs";
               import assert from "node:assert/strict";
 
-              const traffic = JSON.parse(fs.readFileSync("travel_delays.json"));
-              const weather = JSON.parse(fs.readFileSync("restrictions.json"));
-              const history = JSON.parse(fs.readFileSync("rejected_major_route_history.json"));
+              const source = fs.readFileSync(
+                "scripts/scrape_511_json.mjs", "utf8"
+              );
 
-              assert.equal(traffic.rows.length, 305);
-              assert.equal(weather.rows.length, 1);
-              assert.equal(history.items.length, 185);
+              const marker = "/* ---------- JSON DATA COLLECTION ---------- */";
+              const mainMarker = "/* ---------- PREVIEW OUTPUT GENERATION ---------- */";
 
-              console.log("Traffic records:", traffic.rows.length);
-              console.log("Weather records:", weather.rows.length);
-              console.log("Historical records:", history.items.length);
-              console.log("Saved dataset verified.");
+              assert.ok(source.includes(mainMarker));
+
+              const code = source.split(mainMarker)[0];
+
+              fs.mkdirSync("data", { recursive: true });
+
+              fs.copyFileSync(
+                "rejected_major_route_history.json",
+                "data/rejected_major_route_history.json"
+              );
+
+              const test = `
+                const started = Date.now();
+
+                const traffic = JSON.parse(
+                  fs.readFileSync("travel_delays.json", "utf8")
+                );
+
+                const weather = JSON.parse(
+                  fs.readFileSync("restrictions.json", "utf8")
+                );
+
+                const history = JSON.parse(
+                  fs.readFileSync(
+                    "rejected_major_route_history.json", "utf8"
+                  )
+                );
+
+                const major = buildMajorRouteClosures(traffic);
+                const lane = buildLaneRestrictionsFromTraffic(traffic);
+
+                const merged = mergeRejectedHistory(
+                  major.rejected,
+                  major.fetched_at,
+                  major.source_url
+                );
+
+                const keys = new Set(
+                  merged.items.map(
+                    i => i.history_key || rejectionHistoryKey(i)
+                  )
+                );
+
+                const missing = history.items.filter(
+                  i => !keys.has(
+                    i.history_key || rejectionHistoryKey(i)
+                  )
+                ).length;
+
+                console.log("Traffic records:", traffic.rows.length);
+                console.log("Weather records:", weather.rows.length);
+                console.log("Accepted closures:", major.count);
+                console.log("Rejected closures:", major.rejected_count);
+                console.log("Lane restrictions:", lane.count);
+                console.log("Previous history:", history.items.length);
+                console.log("Merged history:", merged.items.length);
+                console.log("Missing history keys:", missing);
+                console.log("Processing time:", Date.now() - started, "ms");
+
+                if (
+                  traffic.rows.length !== 305 ||
+                  weather.rows.length !== 1 ||
+                  major.count !== 0 ||
+                  major.rejected_count !== 1 ||
+                  lane.count !== 2 ||
+                  merged.items.length !== 185 ||
+                  missing !== 0
+                ) {
+                  throw new Error("Processing validation failed");
+                }
+
+                console.log("PASS: Full processing test");
+              `;
+
+              await import(
+                "data:text/javascript;base64," +
+                Buffer.from(code + "\n" + test).toString("base64")
+              );
             '
 
 workflows:
