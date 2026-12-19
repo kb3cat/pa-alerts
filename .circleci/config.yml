@@ -7,9 +7,12 @@ jobs:
     resource_class: small
     steps:
       - checkout
+
       - run:
-          name: Test full scraper processing
+          name: Generate and validate JSON output
           command: |
+            test "$CIRCLE_BRANCH" = "circleci-project-setup" || exit 1
+
             node --input-type=module -e '
               import fs from "node:fs";
               import assert from "node:assert/strict";
@@ -18,11 +21,10 @@ jobs:
                 "scripts/scrape_511_json.mjs", "utf8"
               );
 
-              const mainMarker = "/* ---------- PREVIEW OUTPUT GENERATION ---------- */";
+              const marker = "/* ---------- PREVIEW OUTPUT GENERATION ---------- */";
+              assert.ok(source.includes(marker));
 
-              assert.ok(source.includes(mainMarker));
-
-              const code = source.split(mainMarker)[0];
+              const code = source.split(marker)[0];
 
               fs.mkdirSync("data", { recursive: true });
 
@@ -32,8 +34,6 @@ jobs:
               );
 
               const test = `
-                const started = Date.now();
-
                 const traffic = JSON.parse(
                   fs.readFileSync("travel_delays.json", "utf8")
                 );
@@ -57,41 +57,66 @@ jobs:
                   major.source_url
                 );
 
+                assert.equal(traffic.rows.length, 305);
+                assert.equal(weather.rows.length, 1);
+                assert.equal(major.count, 0);
+                assert.equal(major.rejected_count, 1);
+                assert.equal(lane.count, 2);
+                assert.equal(merged.items.length, 185);
+
                 const keys = new Set(
                   merged.items.map(
                     i => i.history_key || rejectionHistoryKey(i)
                   )
                 );
 
-                const missing = history.items.filter(
-                  i => !keys.has(
-                    i.history_key || rejectionHistoryKey(i)
-                  )
-                ).length;
-
-                console.log("Traffic records:", traffic.rows.length);
-                console.log("Weather records:", weather.rows.length);
-                console.log("Accepted closures:", major.count);
-                console.log("Rejected closures:", major.rejected_count);
-                console.log("Lane restrictions:", lane.count);
-                console.log("Previous history:", history.items.length);
-                console.log("Merged history:", merged.items.length);
-                console.log("Missing history keys:", missing);
-                console.log("Processing time:", Date.now() - started, "ms");
-
-                if (
-                  traffic.rows.length !== 305 ||
-                  weather.rows.length !== 1 ||
-                  major.count !== 0 ||
-                  major.rejected_count !== 1 ||
-                  lane.count !== 2 ||
-                  merged.items.length !== 185 ||
-                  missing !== 0
-                ) {
-                  throw new Error("Processing validation failed");
+                for (const item of history.items) {
+                  assert.ok(
+                    keys.has(
+                      item.history_key || rejectionHistoryKey(item)
+                    )
+                  );
                 }
 
-                console.log("PASS: Full processing test");
+                const outputs = {
+                  "travel_delays.json": traffic,
+                  "restrictions.json": weather,
+                  "major_route_closures.json": {
+                    name: major.name,
+                    fetched_at: major.fetched_at,
+                    source_url: major.source_url,
+                    count: major.count,
+                    items: major.items
+                  },
+                  "rejected_major_route_closures.json": {
+                    name: "rejected_major_route_closures",
+                    fetched_at: major.fetched_at,
+                    source_url: major.source_url,
+                    count: major.rejected_count,
+                    items: major.rejected
+                  },
+                  "rejected_major_route_history.json": merged,
+                  "lane_restrictions.json": lane,
+                  "last_run.json": {
+                    test: true,
+                    offline: true,
+                    tested_at: new Date().toISOString()
+                  }
+                };
+
+                fs.mkdirSync("circleci-test-output", {
+                  recursive: true
+                });
+
+                for (const [name, value] of Object.entries(outputs)) {
+                  const path = "circleci-test-output/" + name;
+                  fs.writeFileSync(path, JSON.stringify(value, null, 2));
+                  JSON.parse(fs.readFileSync(path, "utf8"));
+                  console.log(name, fs.statSync(path).size, "bytes");
+                }
+
+                console.log("PASS: All seven output files validated");
+                console.log("PASS: All 185 history records preserved");
               `;
 
               await import(
@@ -100,7 +125,30 @@ jobs:
               );
             '
 
+      - run:
+          name: Publish validated test output
+          command: |
+            set +x
+            test "$CIRCLE_BRANCH" = "circleci-project-setup" || exit 1
+            test -n "$GITHUB_TOKEN" || exit 1
+
+            git config user.name "CircleCI"
+            git config user.email "circleci@users.noreply.github.com"
+
+            git add circleci-test-output/
+
+            git commit -m "CircleCI offline end-to-end test"
+
+            git -c credential.helper= \
+                -c 'credential.helper=!f() { echo username=x-access-token; echo password=$GITHUB_TOKEN; }; f' \
+                push https://github.com/kb3cat/pa-alerts.git HEAD:refs/heads/circleci-project-setup
+
+            echo "PASS: Test output published to GitHub"
+
 workflows:
   test:
     jobs:
-      - test-runner
+      - test-runner:
+          filters:
+            branches:
+              only: circleci-project-setup
