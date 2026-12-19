@@ -9,11 +9,14 @@ jobs:
       - checkout
 
       - run:
-          name: Verify production branch
+          name: Verify and synchronize production branch
           command: |
             set -e
             test "$CIRCLE_BRANCH" = "main"
             test -n "$GITHUB_TOKEN"
+
+            git fetch --no-tags origin main
+            git merge --ff-only FETCH_HEAD
 
       - run:
           name: Retrieve and process 511PA data
@@ -30,13 +33,17 @@ jobs:
             git config user.name "CircleCI"
             git config user.email "circleci@users.noreply.github.com"
 
-            git add data/travel_delays.json \
-                    data/restrictions.json \
-                    data/major_route_closures.json \
-                    data/rejected_major_route_closures.json \
-                    data/rejected_major_route_history.json \
-                    data/lane_restrictions.json \
-                    data/last_run.json
+            files=(
+              data/travel_delays.json
+              data/restrictions.json
+              data/major_route_closures.json
+              data/rejected_major_route_closures.json
+              data/rejected_major_route_history.json
+              data/lane_restrictions.json
+              data/last_run.json
+            )
+
+            git add "${files[@]}"
 
             if git diff --cached --quiet; then
               echo "No changes to publish"
@@ -44,6 +51,22 @@ jobs:
             fi
 
             git commit -m "Update 511PA data"
+
+            base=$(git rev-parse HEAD^)
+
+            git fetch --no-tags origin main
+
+            if ! git merge-base --is-ancestor "$base" FETCH_HEAD; then
+              echo "Unexpected branch history. Stopping."
+              exit 1
+            fi
+
+            if ! git diff --quiet "$base" FETCH_HEAD -- "${files[@]}"; then
+              echo "Traffic data changed during execution. Stopping."
+              exit 1
+            fi
+
+            git rebase --onto FETCH_HEAD "$base"
 
             git -c credential.helper= \
                 -c 'credential.helper=!f() { echo username=x-access-token; echo password=$GITHUB_TOKEN; }; f' \
