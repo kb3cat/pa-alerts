@@ -1,7 +1,7 @@
 version: 2.1
 
 jobs:
-  test-runner:
+  scrape-511:
     docker:
       - image: cimg/node:24.0
     resource_class: small
@@ -9,146 +9,50 @@ jobs:
       - checkout
 
       - run:
-          name: Generate and validate JSON output
+          name: Verify test branch
           command: |
-            test "$CIRCLE_BRANCH" = "circleci-project-setup" || exit 1
-
-            node --input-type=module -e '
-              import fs from "node:fs";
-              import assert from "node:assert/strict";
-
-              const source = fs.readFileSync(
-                "scripts/scrape_511_json.mjs", "utf8"
-              );
-
-              const marker = "/* ---------- PREVIEW OUTPUT GENERATION ---------- */";
-              assert.ok(source.includes(marker));
-
-              const code = source.split(marker)[0];
-
-              fs.mkdirSync("data", { recursive: true });
-
-              fs.copyFileSync(
-                "rejected_major_route_history.json",
-                "data/rejected_major_route_history.json"
-              );
-
-              const test = `
-                const traffic = JSON.parse(
-                  fs.readFileSync("travel_delays.json", "utf8")
-                );
-
-                const weather = JSON.parse(
-                  fs.readFileSync("restrictions.json", "utf8")
-                );
-
-                const history = JSON.parse(
-                  fs.readFileSync(
-                    "rejected_major_route_history.json", "utf8"
-                  )
-                );
-
-                const major = buildMajorRouteClosures(traffic);
-                const lane = buildLaneRestrictionsFromTraffic(traffic);
-
-                const merged = mergeRejectedHistory(
-                  major.rejected,
-                  major.fetched_at,
-                  major.source_url
-                );
-
-                assert.equal(traffic.rows.length, 305);
-                assert.equal(weather.rows.length, 1);
-                assert.equal(major.count, 0);
-                assert.equal(major.rejected_count, 1);
-                assert.equal(lane.count, 2);
-                assert.equal(merged.items.length, 185);
-
-                const keys = new Set(
-                  merged.items.map(
-                    i => i.history_key || rejectionHistoryKey(i)
-                  )
-                );
-
-                for (const item of history.items) {
-                  assert.ok(
-                    keys.has(
-                      item.history_key || rejectionHistoryKey(item)
-                    )
-                  );
-                }
-
-                const outputs = {
-                  "travel_delays.json": traffic,
-                  "restrictions.json": weather,
-                  "major_route_closures.json": {
-                    name: major.name,
-                    fetched_at: major.fetched_at,
-                    source_url: major.source_url,
-                    count: major.count,
-                    items: major.items
-                  },
-                  "rejected_major_route_closures.json": {
-                    name: "rejected_major_route_closures",
-                    fetched_at: major.fetched_at,
-                    source_url: major.source_url,
-                    count: major.rejected_count,
-                    items: major.rejected
-                  },
-                  "rejected_major_route_history.json": merged,
-                  "lane_restrictions.json": lane,
-                  "last_run.json": {
-                    test: true,
-                    offline: true,
-                    tested_at: new Date().toISOString()
-                  }
-                };
-
-                fs.mkdirSync("circleci-test-output", {
-                  recursive: true
-                });
-
-                for (const [name, value] of Object.entries(outputs)) {
-                  const path = "circleci-test-output/" + name;
-                  fs.writeFileSync(path, JSON.stringify(value, null, 2));
-                  JSON.parse(fs.readFileSync(path, "utf8"));
-                  console.log(name, fs.statSync(path).size, "bytes");
-                }
-
-                console.log("PASS: All seven output files validated");
-                console.log("PASS: All 185 history records preserved");
-              `;
-
-              await import(
-                "data:text/javascript;base64," +
-                Buffer.from(code + "\n" + test).toString("base64")
-              );
-            '
+            test "$CIRCLE_BRANCH" = "circleci-project-setup"
+            test -n "$GITHUB_TOKEN"
 
       - run:
-          name: Publish validated test output
+          name: Retrieve and process 511PA data
+          command: |
+            node scripts/scrape_511_json.mjs --publish
+
+      - run:
+          name: Publish data to test branch
           command: |
             set +x
             test "$CIRCLE_BRANCH" = "circleci-project-setup" || exit 1
-            test -n "$GITHUB_TOKEN" || exit 1
 
             git config user.name "CircleCI"
             git config user.email "circleci@users.noreply.github.com"
 
-            git add circleci-test-output/
+            git add data/travel_delays.json \
+                    data/restrictions.json \
+                    data/major_route_closures.json \
+                    data/rejected_major_route_closures.json \
+                    data/rejected_major_route_history.json \
+                    data/lane_restrictions.json \
+                    data/last_run.json
 
-            git commit -m "CircleCI offline end-to-end test"
+            if git diff --cached --quiet; then
+              echo "No changes to publish"
+              exit 0
+            fi
+
+            git commit -m "Update 511PA test data"
 
             git -c credential.helper= \
                 -c 'credential.helper=!f() { echo username=x-access-token; echo password=$GITHUB_TOKEN; }; f' \
                 push https://github.com/kb3cat/pa-alerts.git HEAD:refs/heads/circleci-project-setup
 
-            echo "PASS: Test output published to GitHub"
+            echo "PASS: Test branch updated"
 
 workflows:
-  test:
+  scrape:
     jobs:
-      - test-runner:
+      - scrape-511:
           filters:
             branches:
               only: circleci-project-setup
