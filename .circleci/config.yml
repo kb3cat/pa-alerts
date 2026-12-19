@@ -1,0 +1,60 @@
+version: 2.1
+
+jobs:
+  scrape-511:
+    docker:
+      - image: cimg/node:24.0
+    resource_class: small
+    steps:
+      - checkout
+
+      - run:
+          name: Verify production branch
+          command: |
+            set -e
+            test "$CIRCLE_BRANCH" = "main"
+            test -n "$GITHUB_TOKEN"
+
+      - run:
+          name: Retrieve and process 511PA data
+          command: |
+            node scripts/scrape_511_json.mjs --publish
+
+      - run:
+          name: Publish production data
+          command: |
+            set -e
+            set +x
+            test "$CIRCLE_BRANCH" = "main"
+
+            git config user.name "CircleCI"
+            git config user.email "circleci@users.noreply.github.com"
+
+            git add data/travel_delays.json \
+                    data/restrictions.json \
+                    data/major_route_closures.json \
+                    data/rejected_major_route_closures.json \
+                    data/rejected_major_route_history.json \
+                    data/lane_restrictions.json \
+                    data/last_run.json
+
+            if git diff --cached --quiet; then
+              echo "No changes to publish"
+              exit 0
+            fi
+
+            git commit -m "Update 511PA data"
+
+            git -c credential.helper= \
+                -c 'credential.helper=!f() { echo username=x-access-token; echo password=$GITHUB_TOKEN; }; f' \
+                push https://github.com/kb3cat/pa-alerts.git HEAD:refs/heads/main
+
+            echo "PASS: Production data updated"
+
+workflows:
+  scrape:
+    jobs:
+      - scrape-511:
+          filters:
+            branches:
+              only: main
