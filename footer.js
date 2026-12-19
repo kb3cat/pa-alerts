@@ -1,27 +1,139 @@
 (function () {
   const footer = document.createElement("footer");
 
-  const isTrafficPage =
-    /\/traffic(?:\.html)?\/?$/i.test(window.location.pathname);
+  const page = window.location.pathname
+    .replace(/\/+$/, "")
+    .split("/")
+    .pop()
+    .replace(/\.html$/i, "")
+    .toLowerCase();
+
+  let attribution = "";
+  let disclaimer = "";
+
+  const nws = `
+    <a href="https://www.weather.gov/"
+       target="_blank"
+       rel="noopener noreferrer">
+      National Weather Service (NWS)
+    </a>
+  `;
+
+  const windy = `
+    <a href="https://www.windy.com/"
+       target="_blank"
+       rel="noopener noreferrer">
+      Windy.com
+    </a>
+  `;
+
+  const penndot = `
+    <a href="https://www.511pa.com/"
+       target="_blank"
+       rel="noopener noreferrer">
+      PennDOT's 511PA service
+    </a>
+  `;
+
+  const noaa = `
+    <a href="https://www.ncei.noaa.gov/"
+       target="_blank"
+       rel="noopener noreferrer">
+      NOAA/NCEI
+    </a>
+  `;
+
+  switch (page) {
+
+    case "traffic":
+    case "betatraffic":
+      attribution = `
+        Traffic and roadway restriction data sourced
+        from ${penndot}.
+      `;
+
+      disclaimer = `
+        This independently maintained dashboard is not
+        affiliated with or endorsed by PennDOT.
+        Information may be delayed or incomplete.
+        Refer to 511PA for official roadway information.
+      `;
+      break;
+
+    case "alerts":
+    case "advisories":
+    case "hazards":
+      attribution = `
+        Weather alerts and advisory information sourced
+        from the ${nws}.
+        Embedded weather visualization provided by ${windy}.
+      `;
+
+      disclaimer = `
+        This independently maintained dashboard is not
+        affiliated with or endorsed by the National Weather
+        Service or Windy.com. Information may be delayed
+        or incomplete. Refer to the National Weather
+        Service for official weather warnings and advisories.
+      `;
+      break;
+
+    case "rwsctp":
+      attribution = `
+        Regional weather summary provided by the ${nws}
+        in State College, Pennsylvania.
+      `;
+
+      disclaimer = `
+        This independently maintained dashboard is not
+        affiliated with or endorsed by the National Weather
+        Service. Refer to the National Weather Service
+        for official weather information.
+      `;
+      break;
+
+    case "stormreports":
+      attribution = `
+        Local storm report information sourced
+        from the ${nws}.
+      `;
+
+      disclaimer = `
+        Storm reports may be preliminary, incomplete,
+        or subject to revision. This independently
+        maintained dashboard is not affiliated with
+        or endorsed by the National Weather Service.
+      `;
+      break;
+
+    case "stormsearch":
+      attribution = `
+        Historical storm event data sourced from ${noaa}.
+        Recent preliminary storm reports sourced
+        from the ${nws}.
+      `;
+
+      disclaimer = `
+        Storm event records may be incomplete or subject
+        to revision. This independently maintained
+        dashboard is not affiliated with or endorsed
+        by NOAA or the National Weather Service.
+      `;
+      break;
+  }
 
   footer.innerHTML = `
     <div class="site-footer-inner">
 
-      ${isTrafficPage ? `
+      ${attribution ? `
         <div class="site-footer-attribution">
-          Traffic and roadway restriction data sourced from
-          <a href="https://www.511pa.com/"
-             target="_blank"
-             rel="noopener noreferrer">
-            PennDOT's 511PA service
-          </a>.
+          ${attribution}
         </div>
+      ` : ""}
 
+      ${disclaimer ? `
         <div class="site-footer-disclaimer">
-          This independently maintained dashboard is not
-          affiliated with or endorsed by PennDOT.
-          Information may be delayed or incomplete.
-          Refer to 511PA for official roadway information.
+          ${disclaimer}
         </div>
       ` : ""}
 
