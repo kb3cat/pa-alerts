@@ -43,6 +43,30 @@
     </a>
   `;
 
+  const faa = `
+    <a href="https://nasstatus.faa.gov/"
+       target="_blank"
+       rel="noopener noreferrer">
+      FAA National Airspace System Status
+    </a>
+  `;
+
+  const faaOps = `
+    <a href="https://www.fly.faa.gov/adv/adv_spt"
+       target="_blank"
+       rel="noopener noreferrer">
+      FAA Operations Plan
+    </a>
+  `;
+
+  const awc = `
+    <a href="https://aviationweather.gov/"
+       target="_blank"
+       rel="noopener noreferrer">
+      NOAA/NWS Aviation Weather Center
+    </a>
+  `;
+
   switch (page) {
 
     case "traffic":
@@ -118,6 +142,26 @@
         to revision. This independently maintained
         dashboard is not affiliated with or endorsed
         by NOAA or the National Weather Service.
+      `;
+      break;
+
+    case "airports":
+      attribution = `
+        Airport status and traffic management information
+        sourced from ${faa} and the ${faaOps}.
+        Aviation weather observations (METARs)
+        sourced from the ${awc}.
+      `;
+
+      disclaimer = `
+        This independently maintained dashboard is not
+        affiliated with or endorsed by the FAA, NOAA,
+        or the National Weather Service. Information
+        may be delayed, incomplete, or independently
+        interpreted. Provided for general situational
+        awareness only. Not intended for navigation,
+        operational decision-making, or flight planning.
+        Refer to official aviation information sources.
       `;
       break;
   }
